@@ -1,0 +1,55 @@
+name: Deploy infrastructure
+
+# main → staging. Tag v* → prod (after approval on the "prod" environment).
+# The Api stack keeps the image tag last rolled out by deploy-api.yml (stored in SSM).
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: aws-${{ startsWith(github.ref, 'refs/tags/') && 'prod' || 'staging' }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ startsWith(github.ref, 'refs/tags/') && 'prod' || 'staging' }}
+    env:
+      ENV_NAME: ${{ startsWith(github.ref, 'refs/tags/') && 'prod' || 'staging' }}
+      STAGING_ACCOUNT_ID: ${{ vars.STAGING_ACCOUNT_ID }}
+      PROD_ACCOUNT_ID: ${{ vars.PROD_ACCOUNT_ID }}
+      GITHUB_OWNER: ${{ github.repository_owner }}
+      DOMAIN_NAME: ${{ vars.DOMAIN_NAME }}
+      HOSTED_ZONE_ID: ${{ vars.HOSTED_ZONE_ID }}
+      ALARM_EMAIL: ${{ vars.ALARM_EMAIL }}
+      OTP_FIXED_CODE_NUMBERS: ${{ vars.OTP_FIXED_CODE_NUMBERS }}
+      ADMIN_CERT_ARN_US_EAST_1: ${{ vars.ADMIN_CERT_ARN_US_EAST_1 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ap-south-1
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: Deploy
+        run: |
+          if aws ssm get-parameter --name "/agrixpert/${ENV_NAME}/api-image-tag" >/dev/null 2>&1; then
+            pnpm cdk deploy --all --require-approval never -c env=$ENV_NAME
+          else
+            echo "No API image rolled out yet: deploying everything except the Api stack."
+            pnpm cdk deploy "AgriXpert-${ENV_NAME}-Ci" "AgriXpert-${ENV_NAME}-Network" \
+              "AgriXpert-${ENV_NAME}-Data" "AgriXpert-${ENV_NAME}-AdminWeb" \
+              --require-approval never -c env=$ENV_NAME
+          fi

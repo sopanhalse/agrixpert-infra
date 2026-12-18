@@ -1,0 +1,68 @@
+name: Deploy API
+
+# Triggered by agrixpert-api after it pushes an image to ECR:
+#   gh workflow run deploy-api.yml -R <owner>/agrixpert-infra -f environment=staging -f imageTag=<sha>
+# Can also be run by hand (Actions → Deploy API) to roll back to an earlier tag.
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: staging or prod
+        required: true
+        type: choice
+        options: [staging, prod]
+      imageTag:
+        description: Image tag in ECR (the agrixpert-api git commit SHA)
+        required: true
+        type: string
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: aws-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  rollout:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    env:
+      ENV_NAME: ${{ inputs.environment }}
+      IMAGE_TAG: ${{ inputs.imageTag }}
+      STAGING_ACCOUNT_ID: ${{ vars.STAGING_ACCOUNT_ID }}
+      PROD_ACCOUNT_ID: ${{ vars.PROD_ACCOUNT_ID }}
+      GITHUB_OWNER: ${{ github.repository_owner }}
+      DOMAIN_NAME: ${{ vars.DOMAIN_NAME }}
+      HOSTED_ZONE_ID: ${{ vars.HOSTED_ZONE_ID }}
+      ALARM_EMAIL: ${{ vars.ALARM_EMAIL }}
+      OTP_FIXED_CODE_NUMBERS: ${{ vars.OTP_FIXED_CODE_NUMBERS }}
+      ADMIN_CERT_ARN_US_EAST_1: ${{ vars.ADMIN_CERT_ARN_US_EAST_1 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ap-south-1
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: Image exists in ECR
+        run: |
+          aws ecr describe-images --repository-name "agrixpert-api-${ENV_NAME}" \
+            --image-ids imageTag="$IMAGE_TAG" >/dev/null
+
+      - name: Record image tag
+        run: |
+          aws ssm put-parameter --name "/agrixpert/${ENV_NAME}/api-image-tag" \
+            --type String --value "$IMAGE_TAG" --overwrite >/dev/null
+
+      - name: Roll out (Api stack only)
+        run: |
+          pnpm cdk deploy "AgriXpert-${ENV_NAME}-Api" --exclusively --require-approval never \
+            -c env=$ENV_NAME -c imageTag=$IMAGE_TAG

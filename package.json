@@ -1,0 +1,26 @@
+{
+  "name": "agrixpert-infra",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "synth": "cdk synth --quiet",
+    "synth:staging": "cdk synth --quiet -c env=staging",
+    "synth:prod": "cdk synth --quiet -c env=prod",
+    "diff": "cdk diff",
+    "deploy": "cdk deploy",
+    "typecheck": "tsc --noEmit",
+    "test": "cdk synth --quiet -c env=staging && cdk synth --quiet -c env=prod && cdk synth --quiet -c env=dev",
+    "synth:dev": "cdk synth --quiet -c env=dev"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "2.277.0",
+    "constructs": "^10.4.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "aws-cdk": "2.1148.1",
+    "tsx": "^4.20.0",
+    "typescript": "~6.0.3"
+  },
+  "packageManager": "pnpm@12.21.0"
+}
